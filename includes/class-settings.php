@@ -1,0 +1,235 @@
+<?php
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class Flickr_Importer_Settings {
+
+	const OPTION_KEY = 'flickr_importer_options';
+
+	public function __construct() {
+		add_action( 'admin_menu', array( $this, 'add_menu' ) );
+		add_action( 'admin_init', array( $this, 'register_settings' ) );
+		add_action( 'admin_post_flickr_importer_backfill', array( $this, 'handle_backfill' ) );
+	}
+
+	public function add_menu() {
+		add_options_page(
+			'Flickr Importer',
+			'Flickr Importer',
+			'manage_options',
+			'flickr-importer',
+			array( $this, 'render_page' )
+		);
+	}
+
+	public function register_settings() {
+		register_setting(
+			'flickr_importer_group',
+			self::OPTION_KEY,
+			array( $this, 'sanitize_options' )
+		);
+
+		add_settings_section( 'flickr_importer_main', '', null, 'flickr-importer' );
+
+		$fields = array(
+			'api_key'     => 'Flickr API Key',
+			'user_id'     => 'Flickr User ID',
+			'watch_tag'   => 'Watch Tag',
+			'post_status' => 'Default Post Status',
+			'post_author' => 'Post Author',
+			'photo_size'  => 'Photo Size',
+			'wp_tag'      => 'WordPress Tag',
+		);
+
+		foreach ( $fields as $key => $label ) {
+			add_settings_field(
+				'flickr_importer_' . $key,
+				$label,
+				array( $this, 'render_field' ),
+				'flickr-importer',
+				'flickr_importer_main',
+				array( 'key' => $key )
+			);
+		}
+	}
+
+	public function sanitize_options( $input ) {
+		return array(
+			'api_key'     => sanitize_text_field( $input['api_key'] ?? '' ),
+			'user_id'     => sanitize_text_field( $input['user_id'] ?? '' ),
+			'watch_tag'   => sanitize_text_field( $input['watch_tag'] ?? '' ),
+			'post_status' => in_array( $input['post_status'] ?? '', array( 'publish', 'draft' ), true ) ? $input['post_status'] : 'draft',
+			'post_author' => absint( $input['post_author'] ?? 0 ),
+			'photo_size'  => in_array( $input['photo_size'] ?? '', array( 'medium_800', 'large', 'large_2048', 'original' ), true ) ? $input['photo_size'] : 'large',
+			'wp_tag'      => sanitize_text_field( $input['wp_tag'] ?? '' ),
+		);
+	}
+
+	public function render_field( $args ) {
+		$options = get_option( self::OPTION_KEY, array() );
+		$key     = $args['key'];
+		$value   = $options[ $key ] ?? '';
+		$name    = self::OPTION_KEY . '[' . $key . ']';
+		$id      = 'flickr_importer_' . $key;
+
+		switch ( $key ) {
+			case 'post_status':
+				?>
+				<select name="<?php echo esc_attr( $name ); ?>" id="<?php echo esc_attr( $id ); ?>">
+					<option value="publish" <?php selected( $value, 'publish' ); ?>>Published</option>
+					<option value="draft" <?php selected( $value, 'draft' ); ?>>Draft</option>
+				</select>
+				<?php
+				break;
+
+			case 'post_author':
+				wp_dropdown_users(
+					array(
+						'name'             => $name,
+						'id'               => $id,
+						'selected'         => $value ?: get_current_user_id(),
+						'show_option_none' => '',
+					)
+				);
+				break;
+
+			case 'photo_size':
+				$sizes = array(
+					'medium_800' => 'Medium (800px)',
+					'large'      => 'Large (1024px)',
+					'large_2048' => 'X-Large (2048px)',
+					'original'   => 'Original',
+				);
+				?>
+				<select name="<?php echo esc_attr( $name ); ?>" id="<?php echo esc_attr( $id ); ?>">
+					<?php foreach ( $sizes as $size_key => $label ) : ?>
+						<option value="<?php echo esc_attr( $size_key ); ?>" <?php selected( $value ?: 'large', $size_key ); ?>>
+							<?php echo esc_html( $label ); ?>
+						</option>
+					<?php endforeach; ?>
+				</select>
+				<?php
+				break;
+
+			case 'wp_tag':
+				?>
+				<input type="text" name="<?php echo esc_attr( $name ); ?>" id="<?php echo esc_attr( $id ); ?>" value="<?php echo esc_attr( $value ); ?>" class="regular-text" />
+				<p class="description">Applied to all imported posts. Leave blank to skip.</p>
+				<?php
+				break;
+
+			default:
+				?>
+				<input type="text" name="<?php echo esc_attr( $name ); ?>" id="<?php echo esc_attr( $id ); ?>" value="<?php echo esc_attr( $value ); ?>" class="regular-text" />
+				<?php
+				break;
+		}
+	}
+
+	public function render_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$last_error      = get_transient( 'flickr_importer_last_error' );
+		$backfill_result = get_transient( 'flickr_importer_backfill_result' );
+		if ( $backfill_result ) {
+			delete_transient( 'flickr_importer_backfill_result' );
+		}
+
+		$last_poll = (int) get_option( 'flickr_importer_last_poll', 0 );
+		?>
+		<div class="wrap">
+			<h1>Flickr Importer</h1>
+
+			<?php if ( $last_error ) : ?>
+				<div class="notice notice-error">
+					<p><strong>Flickr API Error:</strong> <?php echo esc_html( $last_error ); ?></p>
+				</div>
+			<?php endif; ?>
+
+			<?php if ( isset( $backfill_result['imported'] ) ) : ?>
+				<div class="notice notice-success is-dismissible">
+					<p>Backfill complete: <?php echo absint( $backfill_result['imported'] ); ?> photo(s) processed.</p>
+				</div>
+			<?php elseif ( isset( $backfill_result['error'] ) ) : ?>
+				<div class="notice notice-error">
+					<p>Backfill failed: <?php echo esc_html( $backfill_result['error'] ); ?></p>
+				</div>
+			<?php endif; ?>
+
+			<form method="post" action="options.php">
+				<?php
+				settings_fields( 'flickr_importer_group' );
+				do_settings_sections( 'flickr-importer' );
+				submit_button( 'Save Settings' );
+				?>
+			</form>
+
+			<hr />
+
+			<h2>Status</h2>
+			<p>Last poll:
+				<?php echo $last_poll ? esc_html( date_i18n( 'j F Y \a\t H:i', $last_poll ) ) : 'Never'; ?>
+			</p>
+
+			<hr />
+
+			<h2>Backfill</h2>
+			<p>Import all historic photos with the watch tag. Duplicate detection applies — safe to run multiple times.</p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<input type="hidden" name="action" value="flickr_importer_backfill" />
+				<?php wp_nonce_field( 'flickr_importer_backfill' ); ?>
+				<table class="form-table" role="presentation">
+					<tr>
+						<th scope="row"><label for="backfill_limit">Limit</label></th>
+						<td>
+							<input type="number" id="backfill_limit" name="backfill_limit" min="1" class="small-text" />
+							<p class="description">Maximum photos to import. Leave blank for all.</p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="backfill_date_from">Date From</label></th>
+						<td>
+							<input type="date" id="backfill_date_from" name="backfill_date_from" />
+							<p class="description">Only import photos taken on or after this date. Leave blank for all dates.</p>
+						</td>
+					</tr>
+				</table>
+				<?php submit_button( 'Import All', 'secondary' ); ?>
+			</form>
+		</div>
+		<?php
+	}
+
+	public function handle_backfill() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( 'Unauthorized' );
+		}
+		check_admin_referer( 'flickr_importer_backfill' );
+
+		$options = get_option( self::OPTION_KEY, array() );
+		if ( empty( $options['api_key'] ) || empty( $options['user_id'] ) || empty( $options['watch_tag'] ) ) {
+			set_transient(
+				'flickr_importer_backfill_result',
+				array( 'error' => 'Configure API key, User ID, and Watch Tag before running a backfill.' ),
+				60
+			);
+			wp_safe_redirect( admin_url( 'options-general.php?page=flickr-importer' ) );
+			exit;
+		}
+
+		$limit     = absint( $_POST['backfill_limit'] ?? 0 );
+		$date_from = sanitize_text_field( $_POST['backfill_date_from'] ?? '' );
+
+		$api      = new Flickr_API( $options['api_key'] );
+		$importer = new Flickr_Importer( $api, $options );
+		$result   = $importer->backfill( $limit, $date_from );
+
+		set_transient( 'flickr_importer_backfill_result', $result, 60 );
+		wp_safe_redirect( admin_url( 'options-general.php?page=flickr-importer' ) );
+		exit;
+	}
+}

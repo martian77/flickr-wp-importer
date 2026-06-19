@@ -1,0 +1,258 @@
+<?php
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class Flickr_Importer {
+
+	private $api;
+	private $options;
+
+	// Maps settings value → Flickr size label from getSizes response.
+	const SIZE_MAP = array(
+		'medium_800' => 'Medium 800',
+		'large'      => 'Large',
+		'large_2048' => 'Large 2048',
+		'original'   => 'Original',
+	);
+
+	// Fallback order when exact size is unavailable — largest first after original.
+	const SIZE_FALLBACK = array( 'Original', 'Large 2048', 'Large', 'Medium 800', 'Medium 640', 'Medium', 'Small 320', 'Small' );
+
+	public function __construct( Flickr_API $api, array $options ) {
+		$this->api     = $api;
+		$this->options = $options;
+	}
+
+	/**
+	 * Called by WP Cron. Fetches photos uploaded since the last successful poll.
+	 */
+	public function run() {
+		$last_poll = (int) get_option( 'flickr_importer_last_poll', 0 );
+		$page      = 1;
+
+		do {
+			$result = $this->api->search_photos(
+				$this->options['user_id'],
+				$this->options['watch_tag'],
+				$last_poll,
+				$page
+			);
+
+			if ( is_wp_error( $result ) ) {
+				$this->handle_error( $result->get_error_message() );
+				return;
+			}
+
+			$photos = $result['photos']['photo'] ?? array();
+			$pages  = (int) ( $result['photos']['pages'] ?? 1 );
+
+			foreach ( $photos as $photo ) {
+				$this->import_photo( $photo['id'] );
+			}
+
+			$page++;
+		} while ( $page <= $pages );
+
+		delete_transient( 'flickr_importer_last_error' );
+		update_option( 'flickr_importer_last_poll', time() );
+	}
+
+	/**
+	 * Backfill all historic photos. Returns a result array for display in the settings page.
+	 *
+	 * @param int    $limit     Max photos to import (0 = unlimited).
+	 * @param string $date_from ISO date string; only photos on/after this date.
+	 * @return array { imported: int } or { error: string }
+	 */
+	public function backfill( $limit = 0, $date_from = '' ) {
+		$min_date = $date_from ? strtotime( $date_from ) : 0;
+		$imported = 0;
+		$page     = 1;
+
+		do {
+			$result = $this->api->search_photos(
+				$this->options['user_id'],
+				$this->options['watch_tag'],
+				$min_date,
+				$page
+			);
+
+			if ( is_wp_error( $result ) ) {
+				$this->handle_error( $result->get_error_message() );
+				return array( 'error' => $result->get_error_message() );
+			}
+
+			$photos = $result['photos']['photo'] ?? array();
+			$pages  = (int) ( $result['photos']['pages'] ?? 1 );
+
+			foreach ( $photos as $photo ) {
+				if ( $limit > 0 && $imported >= $limit ) {
+					break 2;
+				}
+				$this->import_photo( $photo['id'] );
+				$imported++;
+			}
+
+			$page++;
+		} while ( $page <= $pages );
+
+		delete_transient( 'flickr_importer_last_error' );
+		return array( 'imported' => $imported );
+	}
+
+	private function import_photo( $photo_id ) {
+		if ( $this->is_imported( $photo_id ) ) {
+			return;
+		}
+
+		$info_result = $this->api->get_info( $photo_id );
+		if ( is_wp_error( $info_result ) ) {
+			$this->handle_error( $info_result->get_error_message() );
+			return;
+		}
+
+		$photo = $info_result['photo'] ?? null;
+		if ( ! $photo ) {
+			return;
+		}
+
+		$sizes_result = $this->api->get_sizes( $photo_id );
+		if ( is_wp_error( $sizes_result ) ) {
+			$this->handle_error( $sizes_result->get_error_message() );
+			return;
+		}
+
+		$image_url = $this->get_image_url( $sizes_result );
+		if ( ! $image_url ) {
+			error_log( "Flickr WP Importer: no suitable size found for photo {$photo_id}." );
+			return;
+		}
+
+		$title       = $photo['title']['_content'] ?? '';
+		$description = $photo['description']['_content'] ?? '';
+		$post_date   = $this->resolve_post_date( $photo );
+		$owner_nsid  = $photo['owner']['nsid'] ?? '';
+		$flickr_url  = "https://www.flickr.com/photos/{$owner_nsid}/{$photo_id}";
+
+		$this->load_media_functions();
+
+		$attachment_id = media_sideload_image( $image_url, 0, $title, 'id' );
+		if ( is_wp_error( $attachment_id ) ) {
+			error_log( 'Flickr WP Importer: media_sideload_image failed for photo ' . $photo_id . ': ' . $attachment_id->get_error_message() );
+			return;
+		}
+
+		$post_author = (int) ( $this->options['post_author'] ?? 0 );
+		if ( ! $post_author ) {
+			$post_author = 1;
+		}
+
+		$post_id = wp_insert_post(
+			array(
+				'post_type'      => 'post',
+				'post_title'     => $title,
+				'post_content'   => wp_kses_post( $description ),
+				'post_status'    => $this->options['post_status'] ?? 'draft',
+				'post_author'    => $post_author,
+				'post_date'      => $post_date,
+				'post_date_gmt'  => get_gmt_from_date( $post_date ),
+			)
+		);
+
+		if ( is_wp_error( $post_id ) || ! $post_id ) {
+			error_log( 'Flickr WP Importer: wp_insert_post failed for photo ' . $photo_id );
+			return;
+		}
+
+		set_post_format( $post_id, 'image' );
+		set_post_thumbnail( $post_id, $attachment_id );
+		update_post_meta( $post_id, 'flickr_photo_id', $photo_id );
+		update_post_meta( $post_id, 'flickr_photo_url', $flickr_url );
+
+		// Attach the sideloaded image to its post.
+		wp_update_post(
+			array(
+				'ID'          => $attachment_id,
+				'post_parent' => $post_id,
+			)
+		);
+
+		if ( ! empty( $this->options['wp_tag'] ) ) {
+			wp_set_post_tags( $post_id, array( $this->options['wp_tag'] ), true );
+		}
+	}
+
+	private function is_imported( $photo_id ) {
+		$query = new WP_Query(
+			array(
+				'post_type'      => 'post',
+				'meta_key'       => 'flickr_photo_id',
+				'meta_value'     => $photo_id,
+				'posts_per_page' => 1,
+				'fields'         => 'ids',
+				'no_found_rows'  => true,
+			)
+		);
+		return ! empty( $query->posts );
+	}
+
+	private function get_image_url( $sizes_result ) {
+		$sizes = $sizes_result['sizes']['size'] ?? array();
+		if ( empty( $sizes ) ) {
+			return null;
+		}
+
+		$size_key     = $this->options['photo_size'] ?? 'large';
+		$target_label = self::SIZE_MAP[ $size_key ] ?? 'Large';
+
+		$indexed = array();
+		foreach ( $sizes as $size ) {
+			$indexed[ $size['label'] ] = $size['source'];
+		}
+
+		// Try exact match first, then fall back to larger available sizes.
+		$order = array_merge( array( $target_label ), self::SIZE_FALLBACK );
+		foreach ( $order as $label ) {
+			if ( isset( $indexed[ $label ] ) ) {
+				return $indexed[ $label ];
+			}
+		}
+
+		// Last resort: return whatever the largest available size is.
+		$last = end( $sizes );
+		return $last['source'] ?? null;
+	}
+
+	private function resolve_post_date( $photo ) {
+		$datetaken = $photo['dates']['datetaken'] ?? '';
+		if ( $datetaken ) {
+			$ts = strtotime( $datetaken );
+			// Reject anything before 2000-01-01 as implausible (covers 1970-01-01 EXIF default).
+			if ( $ts && $ts > mktime( 0, 0, 0, 1, 1, 2000 ) ) {
+				return wp_date( 'Y-m-d H:i:s', $ts );
+			}
+		}
+
+		$dateuploaded = $photo['dates']['posted'] ?? '';
+		if ( $dateuploaded ) {
+			return wp_date( 'Y-m-d H:i:s', (int) $dateuploaded );
+		}
+
+		return current_time( 'mysql' );
+	}
+
+	private function load_media_functions() {
+		if ( ! function_exists( 'media_sideload_image' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/media.php';
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+			require_once ABSPATH . 'wp-admin/includes/image.php';
+		}
+	}
+
+	private function handle_error( $message ) {
+		set_transient( 'flickr_importer_last_error', $message, DAY_IN_SECONDS );
+		error_log( 'Flickr WP Importer error: ' . $message );
+	}
+}

@@ -1,0 +1,51 @@
+=== Flickr WP Importer ===
+Contributors: elliemartin
+Tags: flickr, photos, import, image
+Requires at least: 6.0
+Tested up to: 6.5
+Stable tag: 1.0.0
+License: GPL-2.0-or-later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Imports Flickr photos tagged with a configurable tag and creates WordPress image posts.
+
+== Description ==
+
+Polls Flickr hourly for photos tagged with a configurable watch tag and creates one WordPress post per photo using the `image` post format. Photos are sideloaded into the media library and set as the featured image.
+
+Features:
+
+* Hourly WP Cron poll — only fetches photos uploaded since the last run
+* Duplicate detection via post meta — safe to re-run or backfill
+* Post date set from EXIF capture date (falls back to upload date)
+* Manual backfill with optional limit and date-from filters
+* Admin notices for API errors
+
+== Installation ==
+
+1. Upload the `flickr-wp-importer` folder to `/wp-content/plugins/`.
+2. Activate the plugin through the Plugins screen in WordPress.
+3. Go to Settings → Flickr Importer and enter your API key, User ID, and watch tag.
+
+== Frequently Asked Questions ==
+
+= Where do I get a Flickr API key? =
+
+Visit flickr.com/services/apps/create and apply for a non-commercial key.
+
+= How do I find my Flickr User ID (NSID)? =
+
+Your NSID (e.g. 12345678@N00) appears in your Flickr profile URL, or use a tool like idGettr.
+
+= Does this support private photos? =
+
+No. v1 imports public photos only. OAuth-based private photo support is planned for v2.
+
+= Is it safe to run the backfill multiple times? =
+
+Yes. Each import checks for an existing post with the same Flickr photo ID before creating anything.
+
+== Changelog ==
+
+= 1.0.0 =
+* Initial release.
