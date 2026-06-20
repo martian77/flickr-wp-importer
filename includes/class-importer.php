@@ -30,6 +30,19 @@ class Flickr_Importer {
 	 * Called by WP Cron. Fetches photos uploaded since the last successful poll.
 	 */
 	public function run() {
+		if ( get_transient( 'flickr_importer_running' ) ) {
+			return;
+		}
+		set_transient( 'flickr_importer_running', 1, 5 * MINUTE_IN_SECONDS );
+
+		try {
+			$this->do_run();
+		} finally {
+			delete_transient( 'flickr_importer_running' );
+		}
+	}
+
+	private function do_run() {
 		$this->prime_imported_cache();
 		$last_poll = (int) get_option( 'flickr_importer_last_poll', 0 );
 		$had_error = false;
@@ -186,6 +199,13 @@ class Flickr_Importer {
 		$image_url = $this->get_image_url( $sizes_result );
 		if ( ! $image_url ) {
 			error_log( "Flickr WP Importer: no suitable size found for photo {$photo_id}." );
+			return false;
+		}
+
+		$scheme = wp_parse_url( $image_url, PHP_URL_SCHEME );
+		$host   = wp_parse_url( $image_url, PHP_URL_HOST );
+		if ( 'https' !== $scheme || ! $host || ! preg_match( '/\.(staticflickr|flickr)\.com$/', $host ) ) {
+			error_log( "Flickr WP Importer: unexpected image URL for photo {$photo_id}: {$image_url}" );
 			return false;
 		}
 
