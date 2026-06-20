@@ -8,6 +8,7 @@ class Flickr_Importer {
 
 	private $api;
 	private $options;
+	private $imported_id_cache = null;
 
 	// Maps settings value → Flickr size label from getSizes response.
 	const SIZE_MAP = array(
@@ -29,6 +30,7 @@ class Flickr_Importer {
 	 * Called by WP Cron. Fetches photos uploaded since the last successful poll.
 	 */
 	public function run() {
+		$this->prime_imported_cache();
 		$last_poll = (int) get_option( 'flickr_importer_last_poll', 0 );
 		$had_error = false;
 		$page      = 1;
@@ -72,6 +74,7 @@ class Flickr_Importer {
 	 * @return array { imported: int } or { error: string }
 	 */
 	public function backfill( $limit = 0, $date_from = '' ) {
+		$this->prime_imported_cache();
 		$min_date = $date_from ? strtotime( $date_from ) : 0;
 		$imported = 0;
 		$page     = 1;
@@ -118,6 +121,7 @@ class Flickr_Importer {
 	 * @return array { imported: int, page: int, total_pages: int, done: bool } or { error: string }
 	 */
 	public function backfill_batch( $page, $limit, $already_imported, $date_from = '' ) {
+		$this->prime_imported_cache();
 		$min_date = $date_from ? strtotime( $date_from ) : 0;
 
 		$result = $this->api->search_photos(
@@ -188,7 +192,7 @@ class Flickr_Importer {
 		$title       = $photo['title']['_content'] ?? '';
 		$description = $photo['description']['_content'] ?? '';
 		$post_date   = $this->resolve_post_date( $photo );
-		$owner_nsid  = $photo['owner']['nsid'] ?? '';
+		$owner_nsid  = sanitize_text_field( $photo['owner']['nsid'] ?? '' );
 		$flickr_url  = "https://www.flickr.com/photos/{$owner_nsid}/{$photo_id}";
 
 		$this->load_media_functions();
@@ -226,6 +230,9 @@ class Flickr_Importer {
 		set_post_thumbnail( $post_id, $attachment_id );
 		update_post_meta( $post_id, 'flickr_photo_id', $photo_id );
 		update_post_meta( $post_id, 'flickr_photo_url', $flickr_url );
+		if ( null !== $this->imported_id_cache ) {
+			$this->imported_id_cache[ $photo_id ] = true;
+		}
 
 		// Attach the sideloaded image to its post.
 		wp_update_post(
@@ -242,7 +249,24 @@ class Flickr_Importer {
 		return true;
 	}
 
+	private function prime_imported_cache() {
+		if ( null !== $this->imported_id_cache ) {
+			return;
+		}
+		global $wpdb;
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s",
+				'flickr_photo_id'
+			)
+		);
+		$this->imported_id_cache = array_fill_keys( $ids, true );
+	}
+
 	private function is_imported( $photo_id ) {
+		if ( null !== $this->imported_id_cache ) {
+			return isset( $this->imported_id_cache[ $photo_id ] );
+		}
 		$query = new WP_Query(
 			array(
 				'post_type'      => 'post',
