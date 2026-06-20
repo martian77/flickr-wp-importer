@@ -286,10 +286,13 @@ class Flickr_Importer {
 	private function resolve_post_date( $photo ) {
 		$datetaken = $photo['dates']['datetaken'] ?? '';
 		if ( $datetaken ) {
-			$ts = strtotime( $datetaken );
+			// datetaken is camera-local time with no timezone info — treat it as-is
+			// without conversion. Round-tripping through strtotime + wp_date would
+			// shift the time by the PHP-to-WP-timezone offset.
+			$dt = DateTime::createFromFormat( 'Y-m-d H:i:s', $datetaken );
 			// Reject anything before 2000-01-01 as implausible (covers 1970-01-01 EXIF default).
-			if ( $ts && $ts > mktime( 0, 0, 0, 1, 1, 2000 ) ) {
-				return wp_date( 'Y-m-d H:i:s', $ts );
+			if ( $dt && $dt >= new DateTime( '2000-01-01' ) ) {
+				return $dt->format( 'Y-m-d H:i:s' );
 			}
 		}
 
