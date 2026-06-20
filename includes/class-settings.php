@@ -8,20 +8,71 @@ class Flickr_Importer_Settings {
 
 	const OPTION_KEY = 'flickr_importer_options';
 
+	private $page_hook;
+
 	public function __construct() {
 		add_action( 'admin_menu', array( $this, 'add_menu' ) );
 		add_action( 'admin_init', array( $this, 'register_settings' ) );
-		add_action( 'admin_post_flickr_importer_backfill', array( $this, 'handle_backfill' ) );
+		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_scripts' ) );
+		add_action( 'wp_ajax_flickr_importer_backfill_batch', array( $this, 'ajax_backfill_batch' ) );
 	}
 
 	public function add_menu() {
-		add_options_page(
+		$this->page_hook = add_options_page(
 			'Flickr Importer',
 			'Flickr Importer',
 			'manage_options',
 			'flickr-importer',
 			array( $this, 'render_page' )
 		);
+	}
+
+	public function enqueue_scripts( $hook ) {
+		if ( $hook !== $this->page_hook ) {
+			return;
+		}
+		wp_enqueue_script(
+			'flickr-importer-backfill',
+			FLICKR_WP_IMPORTER_URL . 'assets/js/backfill.js',
+			array(),
+			'1.0.0',
+			true
+		);
+		wp_localize_script(
+			'flickr-importer-backfill',
+			'flickrImporterBackfill',
+			array(
+				'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+				'nonce'   => wp_create_nonce( 'flickr_importer_backfill_batch' ),
+			)
+		);
+	}
+
+	public function ajax_backfill_batch() {
+		check_ajax_referer( 'flickr_importer_backfill_batch' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => 'Unauthorized.' ), 403 );
+		}
+
+		$options = get_option( self::OPTION_KEY, array() );
+		if ( empty( $options['api_key'] ) || empty( $options['user_id'] ) || empty( $options['watch_tag'] ) ) {
+			wp_send_json_error( array( 'message' => 'Configure API key, User ID, and Watch Tag before running a backfill.' ) );
+		}
+
+		$page             = max( 1, absint( $_POST['page'] ?? 1 ) );
+		$limit            = absint( $_POST['limit'] ?? 0 );
+		$already_imported = absint( $_POST['already_imported'] ?? 0 );
+		$date_from        = sanitize_text_field( $_POST['date_from'] ?? '' );
+
+		$api      = new Flickr_API( $options['api_key'] );
+		$importer = new Flickr_Importer( $api, $options );
+		$result   = $importer->backfill_batch( $page, $limit, $already_imported, $date_from );
+
+		if ( isset( $result['error'] ) ) {
+			wp_send_json_error( array( 'message' => $result['error'] ) );
+		}
+
+		wp_send_json_success( $result );
 	}
 
 	public function register_settings() {
@@ -133,13 +184,8 @@ class Flickr_Importer_Settings {
 			return;
 		}
 
-		$last_error      = get_transient( 'flickr_importer_last_error' );
-		$backfill_result = get_transient( 'flickr_importer_backfill_result' );
-		if ( $backfill_result ) {
-			delete_transient( 'flickr_importer_backfill_result' );
-		}
-
-		$last_poll = (int) get_option( 'flickr_importer_last_poll', 0 );
+		$last_error = get_transient( 'flickr_importer_last_error' );
+		$last_poll  = (int) get_option( 'flickr_importer_last_poll', 0 );
 		?>
 		<div class="wrap">
 			<h1>Flickr Importer</h1>
@@ -147,16 +193,6 @@ class Flickr_Importer_Settings {
 			<?php if ( $last_error ) : ?>
 				<div class="notice notice-error">
 					<p><strong>Flickr API Error:</strong> <?php echo esc_html( $last_error ); ?></p>
-				</div>
-			<?php endif; ?>
-
-			<?php if ( isset( $backfill_result['imported'] ) ) : ?>
-				<div class="notice notice-success is-dismissible">
-					<p>Backfill complete: <?php echo absint( $backfill_result['imported'] ); ?> photo(s) processed.</p>
-				</div>
-			<?php elseif ( isset( $backfill_result['error'] ) ) : ?>
-				<div class="notice notice-error">
-					<p>Backfill failed: <?php echo esc_html( $backfill_result['error'] ); ?></p>
 				</div>
 			<?php endif; ?>
 
@@ -179,57 +215,28 @@ class Flickr_Importer_Settings {
 
 			<h2>Backfill</h2>
 			<p>Import all historic photos with the watch tag. Duplicate detection applies — safe to run multiple times.</p>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-				<input type="hidden" name="action" value="flickr_importer_backfill" />
-				<?php wp_nonce_field( 'flickr_importer_backfill' ); ?>
-				<table class="form-table" role="presentation">
-					<tr>
-						<th scope="row"><label for="backfill_limit">Limit</label></th>
-						<td>
-							<input type="number" id="backfill_limit" name="backfill_limit" min="1" class="small-text" />
-							<p class="description">Maximum photos to import. Leave blank for all.</p>
-						</td>
-					</tr>
-					<tr>
-						<th scope="row"><label for="backfill_date_from">Date From</label></th>
-						<td>
-							<input type="date" id="backfill_date_from" name="backfill_date_from" />
-							<p class="description">Only import photos taken on or after this date. Leave blank for all dates.</p>
-						</td>
-					</tr>
-				</table>
-				<?php submit_button( 'Import All', 'secondary' ); ?>
-			</form>
+			<table class="form-table" role="presentation">
+				<tr>
+					<th scope="row"><label for="backfill_limit">Limit</label></th>
+					<td>
+						<input type="number" id="backfill_limit" min="1" class="small-text" />
+						<p class="description">Maximum new photos to import. Leave blank for all.</p>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="backfill_date_from">Date From</label></th>
+					<td>
+						<input type="date" id="backfill_date_from" />
+						<p class="description">Only import photos taken on or after this date. Leave blank for all dates.</p>
+					</td>
+				</tr>
+			</table>
+			<button type="button" id="flickr-backfill-start" class="button button-secondary">Import All</button>
+			<div id="flickr-backfill-progress-wrap" style="display:none; margin-top:1em;">
+				<progress id="flickr-backfill-bar" max="1" value="0" style="width:300px; display:block;"></progress>
+				<span id="flickr-backfill-label" style="display:block; margin-top:0.4em;"></span>
+			</div>
 		</div>
 		<?php
-	}
-
-	public function handle_backfill() {
-		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( 'Unauthorized' );
-		}
-		check_admin_referer( 'flickr_importer_backfill' );
-
-		$options = get_option( self::OPTION_KEY, array() );
-		if ( empty( $options['api_key'] ) || empty( $options['user_id'] ) || empty( $options['watch_tag'] ) ) {
-			set_transient(
-				'flickr_importer_backfill_result',
-				array( 'error' => 'Configure API key, User ID, and Watch Tag before running a backfill.' ),
-				60
-			);
-			wp_safe_redirect( admin_url( 'options-general.php?page=flickr-importer' ) );
-			exit;
-		}
-
-		$limit     = absint( $_POST['backfill_limit'] ?? 0 );
-		$date_from = sanitize_text_field( $_POST['backfill_date_from'] ?? '' );
-
-		$api      = new Flickr_API( $options['api_key'] );
-		$importer = new Flickr_Importer( $api, $options );
-		$result   = $importer->backfill( $limit, $date_from );
-
-		set_transient( 'flickr_importer_backfill_result', $result, 60 );
-		wp_safe_redirect( admin_url( 'options-general.php?page=flickr-importer' ) );
-		exit;
 	}
 }

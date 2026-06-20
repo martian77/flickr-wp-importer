@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'FLICKR_WP_IMPORTER_DIR', plugin_dir_path( __FILE__ ) );
+define( 'FLICKR_WP_IMPORTER_URL', plugin_dir_url( __FILE__ ) );
 
 require_once FLICKR_WP_IMPORTER_DIR . 'includes/class-flickr-api.php';
 require_once FLICKR_WP_IMPORTER_DIR . 'includes/class-importer.php';

@@ -30,6 +30,7 @@ class Flickr_Importer {
 	 */
 	public function run() {
 		$last_poll = (int) get_option( 'flickr_importer_last_poll', 0 );
+		$had_error = false;
 		$page      = 1;
 
 		do {
@@ -49,14 +50,18 @@ class Flickr_Importer {
 			$pages  = (int) ( $result['photos']['pages'] ?? 1 );
 
 			foreach ( $photos as $photo ) {
-				$this->import_photo( $photo['id'] );
+				if ( false === $this->import_photo( $photo['id'] ) ) {
+					$had_error = true;
+				}
 			}
 
 			$page++;
 		} while ( $page <= $pages );
 
-		delete_transient( 'flickr_importer_last_error' );
-		update_option( 'flickr_importer_last_poll', time() );
+		if ( empty( $had_error ) ) {
+			delete_transient( 'flickr_importer_last_error' );
+			update_option( 'flickr_importer_last_poll', time() );
+		}
 	}
 
 	/**
@@ -91,8 +96,9 @@ class Flickr_Importer {
 				if ( $limit > 0 && $imported >= $limit ) {
 					break 2;
 				}
-				$this->import_photo( $photo['id'] );
-				$imported++;
+				if ( true === $this->import_photo( $photo['id'] ) ) {
+					$imported++;
+				}
 			}
 
 			$page++;
@@ -102,32 +108,81 @@ class Flickr_Importer {
 		return array( 'imported' => $imported );
 	}
 
+	/**
+	 * Import one page of Flickr results. Called repeatedly by the AJAX backfill handler.
+	 *
+	 * @param int    $page             1-based Flickr API page number.
+	 * @param int    $limit            Max total new imports across all batches (0 = unlimited).
+	 * @param int    $already_imported New imports completed in previous batches.
+	 * @param string $date_from        ISO date string; 0 means all dates.
+	 * @return array { imported: int, page: int, total_pages: int, done: bool } or { error: string }
+	 */
+	public function backfill_batch( $page, $limit, $already_imported, $date_from = '' ) {
+		$min_date = $date_from ? strtotime( $date_from ) : 0;
+
+		$result = $this->api->search_photos(
+			$this->options['user_id'],
+			$this->options['watch_tag'],
+			$min_date,
+			$page
+		);
+
+		if ( is_wp_error( $result ) ) {
+			$msg = $result->get_error_message();
+			$this->handle_error( $msg );
+			return array( 'error' => $msg );
+		}
+
+		$photos      = $result['photos']['photo'] ?? array();
+		$total_pages = (int) ( $result['photos']['pages'] ?? 1 );
+		$imported    = 0;
+		$limit_hit   = false;
+
+		foreach ( $photos as $photo ) {
+			if ( $limit > 0 && ( $already_imported + $imported ) >= $limit ) {
+				$limit_hit = true;
+				break;
+			}
+			if ( true === $this->import_photo( $photo['id'] ) ) {
+				$imported++;
+			}
+		}
+
+		return array(
+			'imported'    => $imported,
+			'page'        => $page,
+			'total_pages' => $total_pages,
+			'done'        => $limit_hit || ( $page >= $total_pages ),
+		);
+	}
+
 	private function import_photo( $photo_id ) {
 		if ( $this->is_imported( $photo_id ) ) {
-			return;
+			return null;
 		}
 
 		$info_result = $this->api->get_info( $photo_id );
 		if ( is_wp_error( $info_result ) ) {
 			$this->handle_error( $info_result->get_error_message() );
-			return;
+			return false;
 		}
 
 		$photo = $info_result['photo'] ?? null;
 		if ( ! $photo ) {
-			return;
+			error_log( "Flickr WP Importer: empty photo data for photo {$photo_id}." );
+			return false;
 		}
 
 		$sizes_result = $this->api->get_sizes( $photo_id );
 		if ( is_wp_error( $sizes_result ) ) {
 			$this->handle_error( $sizes_result->get_error_message() );
-			return;
+			return false;
 		}
 
 		$image_url = $this->get_image_url( $sizes_result );
 		if ( ! $image_url ) {
 			error_log( "Flickr WP Importer: no suitable size found for photo {$photo_id}." );
-			return;
+			return false;
 		}
 
 		$title       = $photo['title']['_content'] ?? '';
@@ -141,7 +196,7 @@ class Flickr_Importer {
 		$attachment_id = media_sideload_image( $image_url, 0, $title, 'id' );
 		if ( is_wp_error( $attachment_id ) ) {
 			error_log( 'Flickr WP Importer: media_sideload_image failed for photo ' . $photo_id . ': ' . $attachment_id->get_error_message() );
-			return;
+			return false;
 		}
 
 		$post_author = (int) ( $this->options['post_author'] ?? 0 );
@@ -163,7 +218,8 @@ class Flickr_Importer {
 
 		if ( is_wp_error( $post_id ) || ! $post_id ) {
 			error_log( 'Flickr WP Importer: wp_insert_post failed for photo ' . $photo_id );
-			return;
+			wp_delete_attachment( $attachment_id, true );
+			return false;
 		}
 
 		set_post_format( $post_id, 'image' );
@@ -182,6 +238,8 @@ class Flickr_Importer {
 		if ( ! empty( $this->options['wp_tag'] ) ) {
 			wp_set_post_tags( $post_id, array( $this->options['wp_tag'] ), true );
 		}
+
+		return true;
 	}
 
 	private function is_imported( $photo_id ) {
