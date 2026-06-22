@@ -350,14 +350,16 @@ class Flickr_Importer {
 	}
 
 	private function resolve_tags( $photo ) {
-		$tags = array();
+		$tags        = array();
+		$flickr_tags = $photo['tags']['tag'] ?? array();
 
-		foreach ( $photo['tags']['tag'] ?? array() as $tag ) {
-			if ( empty( $tag['machine_tag'] ) ) {
-				$raw = trim( $tag['raw'] ?? '' );
-				if ( '' !== $raw ) {
-					$tags[] = $raw;
-				}
+		foreach ( is_array( $flickr_tags ) ? $flickr_tags : array() as $tag ) {
+			if ( ! empty( $tag['machine_tag'] ) ) {
+				continue;
+			}
+			$raw = sanitize_text_field( $tag['raw'] ?? '' );
+			if ( '' !== $raw ) {
+				$tags[] = $raw;
 			}
 		}
 
@@ -366,7 +368,7 @@ class Flickr_Importer {
 			$tags[] = $wp_tag;
 		}
 
-		return array_values( array_unique( $tags ) );
+		return array_values( array_intersect_key( $tags, array_unique( array_map( 'strtolower', $tags ) ) ) );
 	}
 
 	private function load_media_functions() {

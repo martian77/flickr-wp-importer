@@ -1,6 +1,7 @@
 <?php
 
 use Brain\Monkey;
+use Brain\Monkey\Functions;
 use PHPUnit\Framework\TestCase;
 
 class ImporterResolveTagsTest extends TestCase {
@@ -8,6 +9,7 @@ class ImporterResolveTagsTest extends TestCase {
 	protected function setUp(): void {
 		parent::setUp();
 		Monkey\setUp();
+		Functions\when( 'sanitize_text_field' )->returnArg();
 	}
 
 	protected function tearDown(): void {
@@ -72,6 +74,25 @@ class ImporterResolveTagsTest extends TestCase {
 			array( 'wp_tag' => 'photography' )
 		);
 		$this->assertSame( array( 'photography' ), $result );
+	}
+
+	public function test_deduplicates_case_insensitively(): void {
+		$result = $this->resolve(
+			array(
+				'tags' => array(
+					'tag' => array(
+						array( 'raw' => 'Photography', 'machine_tag' => 0 ),
+					),
+				),
+			),
+			array( 'wp_tag' => 'photography' )
+		);
+		$this->assertSame( array( 'Photography' ), $result );
+	}
+
+	public function test_handles_tags_as_empty_string(): void {
+		$result = $this->resolve( array( 'tags' => '' ) );
+		$this->assertSame( array(), $result );
 	}
 
 	public function test_returns_empty_array_when_no_tags(): void {
