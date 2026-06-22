@@ -58,6 +58,25 @@ class ImporterResolveDateTest extends TestCase {
 		$this->assertSame( '2024-03-15 12:00:00', $result );
 	}
 
+	public function test_falls_back_to_posted_when_granularity_nonzero(): void {
+		Functions\expect( 'wp_date' )
+			->once()
+			->with( 'Y-m-d H:i:s', 1710496200 )
+			->andReturn( '2024-03-15 12:00:00' );
+
+		$result = $this->resolve(
+			array(
+				'dates' => array(
+					'taken'            => '2024-01-01 00:00:00',
+					'takenunknown'     => '0',
+					'takengranularity' => '4',
+					'posted'           => '1710496200',
+				),
+			)
+		);
+		$this->assertSame( '2024-03-15 12:00:00', $result );
+	}
+
 	public function test_rejects_taken_date_before_2000(): void {
 		Functions\expect( 'wp_date' )
 			->once()
