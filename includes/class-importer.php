@@ -328,7 +328,8 @@ class Flickr_Importer {
 	}
 
 	private function resolve_post_date( $photo ) {
-		$datetaken = $photo['dates']['datetaken'] ?? '';
+		$takenunknown = $photo['dates']['takenunknown'] ?? '0';
+		$datetaken    = ( '1' !== $takenunknown ) ? ( $photo['dates']['taken'] ?? '' ) : '';
 		if ( $datetaken ) {
 			// datetaken is camera-local time with no timezone info — treat it as-is
 			// without conversion. Round-tripping through strtotime + wp_date would

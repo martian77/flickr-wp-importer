@@ -1,0 +1,9 @@
+{
+    "require-dev": {
+        "phpunit/phpunit": "^10",
+        "brain/monkey": "^2.6"
+    },
+    "scripts": {
+        "test": "phpunit"
+    }
+}
