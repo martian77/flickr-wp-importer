@@ -228,11 +228,14 @@ class Flickr_Importer {
 			$post_author = 1;
 		}
 
+		$post_content  = wp_kses_post( $description );
+		$post_content .= ( $post_content ? "\n\n" : '' ) . '<!-- wp:flickr-wp-importer/source-link /-->';
+
 		$post_id = wp_insert_post(
 			array(
 				'post_type'      => 'post',
 				'post_title'     => $title,
-				'post_content'   => wp_kses_post( $description ),
+				'post_content'   => $post_content,
 				'post_status'    => $this->options['post_status'] ?? 'draft',
 				'post_author'    => $post_author,
 				'post_date'      => $post_date,

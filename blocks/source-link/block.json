@@ -1,0 +1,15 @@
+{
+    "$schema": "https://schemas.wp.org/trunk/block.json",
+    "apiVersion": 3,
+    "name": "flickr-wp-importer/source-link",
+    "version": "0.1.0",
+    "title": "Flickr Source Link",
+    "category": "embed",
+    "description": "Displays a link back to the original Flickr photo.",
+    "supports": {
+        "html": false,
+        "reusable": false
+    },
+    "editorScript": "file:./editor.js",
+    "textdomain": "flickr-wp-importer"
+}
