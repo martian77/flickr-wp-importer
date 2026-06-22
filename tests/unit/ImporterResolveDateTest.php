@@ -50,7 +50,7 @@ class ImporterResolveDateTest extends TestCase {
 			array(
 				'dates' => array(
 					'taken'        => '2024-03-15 10:30:00',
-					'takenunknown' => '1',
+					'takenunknown' => 1,
 					'posted'       => '1710496200',
 				),
 			)

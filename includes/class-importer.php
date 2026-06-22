@@ -330,7 +330,7 @@ class Flickr_Importer {
 	private function resolve_post_date( $photo ) {
 		$takenunknown     = $photo['dates']['takenunknown'] ?? '0';
 		$takengranularity = (int) ( $photo['dates']['takengranularity'] ?? '0' );
-		$datetaken        = ( '1' !== $takenunknown && 0 === $takengranularity )
+		$datetaken        = ( '1' !== (string) $takenunknown && 0 === $takengranularity )
 			? ( $photo['dates']['taken'] ?? '' )
 			: '';
 		if ( $datetaken ) {
