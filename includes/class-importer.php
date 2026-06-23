@@ -212,6 +212,7 @@ class Flickr_Importer {
 		$title       = $photo['title']['_content'] ?? '';
 		$description = $photo['description']['_content'] ?? '';
 		$post_date   = $this->resolve_post_date( $photo );
+		$tags        = $this->resolve_tags( $photo );
 		$owner_nsid  = sanitize_text_field( $photo['owner']['nsid'] ?? '' );
 		$flickr_url  = "https://www.flickr.com/photos/{$owner_nsid}/{$photo_id}";
 
@@ -262,8 +263,8 @@ class Flickr_Importer {
 			)
 		);
 
-		if ( ! empty( $this->options['wp_tag'] ) ) {
-			wp_set_post_tags( $post_id, array( $this->options['wp_tag'] ), true );
+		if ( $tags ) {
+			wp_set_post_tags( $post_id, $tags );
 		}
 
 		return true;
@@ -350,6 +351,28 @@ class Flickr_Importer {
 		}
 
 		return current_time( 'mysql' );
+	}
+
+	private function resolve_tags( $photo ) {
+		$tags        = array();
+		$flickr_tags = $photo['tags']['tag'] ?? array();
+
+		foreach ( is_array( $flickr_tags ) ? $flickr_tags : array() as $tag ) {
+			if ( ! empty( $tag['machine_tag'] ) ) {
+				continue;
+			}
+			$raw = sanitize_text_field( $tag['raw'] ?? '' );
+			if ( '' !== $raw ) {
+				$tags[] = $raw;
+			}
+		}
+
+		$wp_tag = trim( $this->options['wp_tag'] ?? '' );
+		if ( '' !== $wp_tag ) {
+			$tags[] = $wp_tag;
+		}
+
+		return array_values( array_intersect_key( $tags, array_unique( array_map( 'strtolower', $tags ) ) ) );
 	}
 
 	private function load_media_functions() {
