@@ -212,6 +212,7 @@ class Flickr_Importer {
 		$title       = $photo['title']['_content'] ?? '';
 		$description = $photo['description']['_content'] ?? '';
 		$post_date   = $this->resolve_post_date( $photo );
+		$tags        = $this->resolve_tags( $photo );
 		$owner_nsid  = sanitize_text_field( $photo['owner']['nsid'] ?? '' );
 		$flickr_url  = "https://www.flickr.com/photos/{$owner_nsid}/{$photo_id}";
 
@@ -228,11 +229,14 @@ class Flickr_Importer {
 			$post_author = 1;
 		}
 
+		$post_content  = wp_kses_post( $description );
+		$post_content .= ( $post_content ? "\n\n" : '' ) . '<!-- wp:flickr-wp-importer/source-link /-->';
+
 		$post_id = wp_insert_post(
 			array(
 				'post_type'      => 'post',
 				'post_title'     => $title,
-				'post_content'   => wp_kses_post( $description ),
+				'post_content'   => $post_content,
 				'post_status'    => $this->options['post_status'] ?? 'draft',
 				'post_author'    => $post_author,
 				'post_date'      => $post_date,
@@ -262,8 +266,8 @@ class Flickr_Importer {
 			)
 		);
 
-		if ( ! empty( $this->options['wp_tag'] ) ) {
-			wp_set_post_tags( $post_id, array( $this->options['wp_tag'] ), true );
+		if ( $tags ) {
+			wp_set_post_tags( $post_id, $tags );
 		}
 
 		return true;
@@ -328,7 +332,11 @@ class Flickr_Importer {
 	}
 
 	private function resolve_post_date( $photo ) {
-		$datetaken = $photo['dates']['datetaken'] ?? '';
+		$takenunknown     = $photo['dates']['takenunknown'] ?? '0';
+		$takengranularity = (int) ( $photo['dates']['takengranularity'] ?? '0' );
+		$datetaken        = ( '1' !== (string) $takenunknown && 0 === $takengranularity )
+			? ( $photo['dates']['taken'] ?? '' )
+			: '';
 		if ( $datetaken ) {
 			// datetaken is camera-local time with no timezone info — treat it as-is
 			// without conversion. Round-tripping through strtotime + wp_date would
@@ -346,6 +354,28 @@ class Flickr_Importer {
 		}
 
 		return current_time( 'mysql' );
+	}
+
+	private function resolve_tags( $photo ) {
+		$tags        = array();
+		$flickr_tags = $photo['tags']['tag'] ?? array();
+
+		foreach ( is_array( $flickr_tags ) ? $flickr_tags : array() as $tag ) {
+			if ( ! empty( $tag['machine_tag'] ) ) {
+				continue;
+			}
+			$raw = sanitize_text_field( $tag['raw'] ?? '' );
+			if ( '' !== $raw ) {
+				$tags[] = $raw;
+			}
+		}
+
+		$wp_tag = trim( $this->options['wp_tag'] ?? '' );
+		if ( '' !== $wp_tag ) {
+			$tags[] = $wp_tag;
+		}
+
+		return array_values( array_intersect_key( $tags, array_unique( array_map( 'strtolower', $tags ) ) ) );
 	}
 
 	private function load_media_functions() {

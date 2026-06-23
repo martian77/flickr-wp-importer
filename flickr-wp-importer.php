@@ -48,3 +48,22 @@ function flickr_wp_importer_run_cron() {
 if ( is_admin() ) {
 	new Flickr_Importer_Settings();
 }
+
+add_action( 'init', 'flickr_wp_importer_register_blocks' );
+
+function flickr_wp_importer_register_blocks() {
+	register_block_type(
+		FLICKR_WP_IMPORTER_DIR . 'blocks/source-link',
+		array(
+			'render_callback' => 'flickr_wp_importer_render_source_link',
+		)
+	);
+}
+
+function flickr_wp_importer_render_source_link() {
+	$url = get_post_meta( get_the_ID(), 'flickr_photo_url', true );
+	if ( ! $url ) {
+		return '';
+	}
+	return '<p class="flickr-source-link">Originally posted at: <a href="' . esc_url( $url ) . '">' . esc_html( $url ) . '</a></p>';
+}
