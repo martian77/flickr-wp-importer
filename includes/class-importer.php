@@ -276,6 +276,11 @@ class Flickr_Importer {
 			wp_set_post_tags( $post_id, $tags );
 		}
 
+		$wp_category = absint( $this->options['wp_category'] ?? 0 );
+		if ( $wp_category ) {
+			wp_set_post_categories( $post_id, array( $wp_category ) );
+		}
+
 		return true;
 	}
 
