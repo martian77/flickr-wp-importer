@@ -91,7 +91,8 @@ class Flickr_Importer_Settings {
 			'post_status' => 'Default Post Status',
 			'post_author' => 'Post Author',
 			'photo_size'  => 'Photo Size',
-			'wp_tag'      => 'WordPress Tag',
+			'wp_tag'        => 'WordPress Tag',
+			'post_template' => 'Post Template',
 		);
 
 		foreach ( $fields as $key => $label ) {
@@ -114,7 +115,8 @@ class Flickr_Importer_Settings {
 			'post_status' => in_array( $input['post_status'] ?? '', array( 'publish', 'draft' ), true ) ? $input['post_status'] : 'draft',
 			'post_author' => absint( $input['post_author'] ?? 0 ),
 			'photo_size'  => in_array( $input['photo_size'] ?? '', array( 'medium_800', 'large', 'large_2048', 'original' ), true ) ? $input['photo_size'] : 'large',
-			'wp_tag'      => sanitize_text_field( $input['wp_tag'] ?? '' ),
+			'wp_tag'        => sanitize_text_field( $input['wp_tag'] ?? '' ),
+			'post_template' => sanitize_text_field( $input['post_template'] ?? '' ),
 		);
 	}
 
@@ -168,6 +170,21 @@ class Flickr_Importer_Settings {
 				?>
 				<input type="text" name="<?php echo esc_attr( $name ); ?>" id="<?php echo esc_attr( $id ); ?>" value="<?php echo esc_attr( $value ); ?>" class="regular-text" />
 				<p class="description">Applied to all imported posts. Leave blank to skip.</p>
+				<?php
+				break;
+
+			case 'post_template':
+				$templates = wp_is_block_theme() ? get_block_templates() : array();
+				?>
+				<select name="<?php echo esc_attr( $name ); ?>" id="<?php echo esc_attr( $id ); ?>">
+					<option value="" <?php selected( $value, '' ); ?>>Default template</option>
+					<?php foreach ( $templates as $template ) : ?>
+						<option value="<?php echo esc_attr( $template->slug ); ?>" <?php selected( $value, $template->slug ); ?>>
+							<?php echo esc_html( $template->title ); ?>
+						</option>
+					<?php endforeach; ?>
+				</select>
+				<p class="description">Post template to apply to imported posts. Only applies to block themes. Leave as "Default template" to use your theme's standard single-post template.</p>
 				<?php
 				break;
 
