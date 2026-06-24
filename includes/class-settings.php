@@ -92,6 +92,7 @@ class Flickr_Importer_Settings {
 			'post_author' => 'Post Author',
 			'photo_size'  => 'Photo Size',
 			'wp_tag'        => 'WordPress Tag',
+			'wp_category'   => 'WordPress Category',
 			'post_template' => 'Post Template',
 		);
 
@@ -116,6 +117,7 @@ class Flickr_Importer_Settings {
 			'post_author' => absint( $input['post_author'] ?? 0 ),
 			'photo_size'  => in_array( $input['photo_size'] ?? '', array( 'medium_800', 'large', 'large_2048', 'original' ), true ) ? $input['photo_size'] : 'large',
 			'wp_tag'        => sanitize_text_field( $input['wp_tag'] ?? '' ),
+			'wp_category'   => absint( $input['wp_category'] ?? 0 ),
 			'post_template' => sanitize_text_field( $input['post_template'] ?? '' ),
 		);
 	}
@@ -171,6 +173,20 @@ class Flickr_Importer_Settings {
 				<input type="text" name="<?php echo esc_attr( $name ); ?>" id="<?php echo esc_attr( $id ); ?>" value="<?php echo esc_attr( $value ); ?>" class="regular-text" />
 				<p class="description">Applied to all imported posts. Leave blank to skip.</p>
 				<?php
+				break;
+
+			case 'wp_category':
+				wp_dropdown_categories(
+					array(
+						'name'              => $name,
+						'id'               => $id,
+						'selected'          => $value ?: 0,
+						'show_option_none'  => 'Site default',
+						'option_none_value' => '0',
+						'hide_empty'        => false,
+					)
+				);
+				echo '<p class="description">Category to assign to all imported posts. Leave as "Site default" to use the WordPress default category.</p>';
 				break;
 
 			case 'post_template':
