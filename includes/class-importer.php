@@ -254,6 +254,12 @@ class Flickr_Importer {
 		set_post_thumbnail( $post_id, $attachment_id );
 		update_post_meta( $post_id, 'flickr_photo_id', $photo_id );
 		update_post_meta( $post_id, 'flickr_photo_url', $flickr_url );
+
+		$post_template = $this->options['post_template'] ?? '';
+		if ( $post_template ) {
+			update_post_meta( $post_id, '_wp_page_template', $post_template );
+		}
+
 		if ( null !== $this->imported_id_cache ) {
 			$this->imported_id_cache[ $photo_id ] = true;
 		}
