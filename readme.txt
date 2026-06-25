@@ -3,7 +3,7 @@ Contributors: elliemartin
 Tags: flickr, photos, import, image
 Requires at least: 6.0
 Tested up to: 6.5
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -46,6 +46,10 @@ No. v1 imports public photos only. OAuth-based private photo support is planned 
 Yes. Each import checks for an existing post with the same Flickr photo ID before creating anything.
 
 == Changelog ==
+
+= 1.0.2 =
+* Added the option to add a default category for the posts created by the import. 
+* Added an option to add a default template for the posts in block themes.
 
 = 1.0.1 =
 * Fix post date using wrong Flickr API key (`dates.taken` instead of `dates.datetaken`) and guard against padded dates when takengranularity is non-zero.
