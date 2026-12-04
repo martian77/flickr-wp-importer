@@ -190,7 +190,18 @@ class Flickr_Importer_Settings {
 				break;
 
 			case 'post_template':
-				$templates = wp_is_block_theme() ? get_block_templates() : array();
+				$templates = array();
+				if ( wp_is_block_theme() ) {
+					// Mirror the editor's "change template" list: custom templates
+					// that are unrestricted or explicitly allowed for posts.
+					$templates = array_filter(
+						get_block_templates( array(), 'wp_template' ),
+						static function ( $template ) {
+							return ! empty( $template->is_custom )
+								&& ( empty( $template->post_types ) || in_array( 'post', $template->post_types, true ) );
+						}
+					);
+				}
 				?>
 				<select name="<?php echo esc_attr( $name ); ?>" id="<?php echo esc_attr( $id ); ?>">
 					<option value="" <?php selected( $value, '' ); ?>>Default template</option>
