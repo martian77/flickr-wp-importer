@@ -229,7 +229,7 @@ class Flickr_Importer {
 			$post_author = 1;
 		}
 
-		$post_content  = wp_kses_post( $description );
+		$post_content  = $this->description_to_blocks( wp_kses_post( $description ) );
 		$post_content .= ( $post_content ? "\n\n" : '' ) . '<!-- wp:flickr-wp-importer/source-link /-->';
 
 		$post_id = wp_insert_post(
@@ -340,6 +340,35 @@ class Flickr_Importer {
 		// Last resort: return whatever the largest available size is.
 		$last = end( $sizes );
 		return $last['source'] ?? null;
+	}
+
+	/**
+	 * Convert a (sanitised) Flickr description into serialised blocks.
+	 *
+	 * Blank lines separate paragraphs; single newlines become <br>. Chunks that
+	 * start with a block-level element are kept as-is in a Custom HTML block.
+	 */
+	private function description_to_blocks( $description ) {
+		$description = trim( str_replace( array( "\r\n", "\r" ), "\n", $description ) );
+		if ( '' === $description ) {
+			return '';
+		}
+
+		$blocks = array();
+		foreach ( preg_split( '/\n{2,}/', $description ) as $chunk ) {
+			$chunk = trim( $chunk );
+			if ( '' === $chunk ) {
+				continue;
+			}
+
+			if ( preg_match( '/^<(p|ul|ol|blockquote|pre|table|div|h[1-6])[\s>]/i', $chunk ) ) {
+				$blocks[] = "<!-- wp:html -->\n{$chunk}\n<!-- /wp:html -->";
+			} else {
+				$blocks[] = "<!-- wp:paragraph -->\n<p>" . nl2br( $chunk, false ) . "</p>\n<!-- /wp:paragraph -->";
+			}
+		}
+
+		return implode( "\n\n", $blocks );
 	}
 
 	private function resolve_post_date( $photo ) {
